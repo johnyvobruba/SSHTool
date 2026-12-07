@@ -809,5 +809,9 @@ Bezpečnostní úpravy podle revize Project CodeGuard:
   - **předvolby služeb** (HTTPS 443, HTTP 80, SSH 22, RDP 3389, SmartConsole 19009, MySQL, PostgreSQL) – vyplní cílový port a navrhnou port na Macu (443 → 8443, 22 → 2222…),
   - pod nastavením **jak tunel použít** (např. „V prohlížeči otevři https://127.0.0.1:8443“) s kopírováním adresy, v okně Tunely tlačítko **Otevřít** pro webová rozhraní,
   - upozornění, když je port na Macu obsazený,
-  - seznam tunelů v editoru jako přehledné řádky (název, shrnutí, zapnout/vypnout, Upravit, Odebrat); volba pro jiné počítače a odpovídající příkaz ssh jsou v části Pokročilé.
+  - seznam tunelů v editoru serveru jako přehledné řádky (zapnout/vypnout, název, shrnutí, Upravit…, Odebrat); tunel se upravuje v **samostatném okně** (Zrušit nic nezmění, Použít ho uloží do serveru); volba pro jiné počítače a odpovídající příkaz ssh jsou v části Pokročilé.
 - **Změny tunelů se v připojené relaci použijí hned po uložení serveru** (bez odpojení) – dřív bylo nutné se znovu připojit.
+
+## 1.1.1
+
+- oprava rozlořžení 

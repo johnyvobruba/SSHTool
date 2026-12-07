@@ -137,38 +137,44 @@ struct TunnelsSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Form {
-                Section("Aktivní tunely – \(tab.session.name)") {
-                    if tab.forwards.isEmpty {
-                        Text("Žádné tunely.").foregroundStyle(.secondary)
-                    }
-                    ForEach(tab.forwards) { f in
-                        HStack {
-                            Image(systemName: "arrow.left.arrow.right")
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(f.note.isEmpty ? f.summary : f.note).fontWeight(.semibold)
-                                Text(f.note.isEmpty ? f.usage : f.summary + " · " + f.usage)
-                                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Aktivní tunely – \(tab.session.name)").font(.headline)
+                    VStack(alignment: .leading, spacing: 8) {
+                        if tab.forwards.isEmpty {
+                            Text("Žádné tunely.").foregroundStyle(.secondary)
+                        }
+                        ForEach(tab.forwards) { f in
+                            HStack {
+                                Image(systemName: f.kind == .dynamic ? "globe" : "arrow.left.arrow.right").foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(f.note.isEmpty ? f.summary : f.note).fontWeight(.semibold)
+                                    Text(f.note.isEmpty ? f.usage : f.summary + " · " + f.usage)
+                                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer()
+                                if let u = f.webURL {
+                                    Button("Otevřít") { NSWorkspace.shared.open(u) }.help(u.absoluteString)
+                                }
+                                Button("Zrušit") { Task { await cancel(f) } }.disabled(d.busy)
                             }
-                            Spacer()
-                            if let u = f.webURL {
-                                Button("Otevřít") { NSWorkspace.shared.open(u) }.help(u.absoluteString)
-                            }
-                            Button("Zrušit") { Task { await cancel(f) } }.disabled(d.busy)
+                            .padding(10)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
                         }
                     }
-                }
-                Section("Přidat tunel do běžící relace") {
+                    Divider()
+                    Text("Přidat tunel do běžící relace").font(.headline)
                     ForwardEditorRow(f: $d.f, server: tab.session.host)
                     Toggle("Uložit i k serveru (použije se při každém připojení)", isOn: $d.save)
                     if !d.error.isEmpty {
                         Label(d.error, systemImage: "exclamationmark.triangle").foregroundStyle(Color.orange).font(.caption)
                     }
                 }
+                .padding(20)
             }
-            .formStyle(.grouped)
+            Divider()
             HStack {
-                Text("Tunel funguje, dokud je relace připojená. Port na Macu poslouchá na 127.0.0.1, pokud nepovolíš jiné počítače.")
+                Text("Tunel funguje, dokud je relace připojená.")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Zavřít") { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(SKButton())
@@ -179,7 +185,7 @@ struct TunnelsSheet: View {
             }
             .padding(12)
         }
-        .frame(width: 600, height: 520)
+        .frame(width: 680, height: 600)
     }
 
     private func add() async {
@@ -465,44 +471,47 @@ struct ForwardEditorRow: View {
         HStack(alignment: .center, spacing: 6) {
             switch f.kind {
             case .local:
-                TunnelNode("Tento Mac", icon: "laptopcomputer", caption: "port, na který se připojíš (127.0.0.1)") {
+                TunnelNode("Tento Mac", icon: "laptopcomputer", caption: "sem se připojíš (127.0.0.1)") {
                     portField($f.listenPort, "8443")
                 }
-                .frame(maxWidth: 150)
+                .frame(width: 140)
                 arrow("SSH tunel")
                 TunnelNode("Server", icon: "server.rack", caption: "tunel vede přes něj") {
                     Text(serverName).font(.system(.body, design: .monospaced)).lineLimit(1).truncationMode(.middle)
                 }
-                .frame(maxWidth: 150)
+                .frame(width: 140)
                 arrow("")
                 TunnelNode("Cíl", icon: "scope", caption: "adresa a port, jak je vidí server") {
                     HStack(spacing: 4) { hostField; Text(":"); portField($f.destPort, "443") }
                 }
+                .frame(minWidth: 230)
                 .layoutPriority(1)
             case .remote:
                 TunnelNode("Server", icon: "server.rack", caption: "port na serveru (\(serverName))") {
                     portField($f.listenPort, "9000")
                 }
-                .frame(maxWidth: 150)
+                .frame(width: 140)
                 arrow("SSH tunel")
                 TunnelNode("Tento Mac", icon: "laptopcomputer", caption: "tunel vede zpět přes Mac") {
                     Text("Mac").font(.system(.body, design: .monospaced))
                 }
-                .frame(maxWidth: 130)
+                .frame(width: 140)
                 arrow("")
                 TunnelNode("Cíl", icon: "scope", caption: "adresa a port, jak je vidí Mac") {
                     HStack(spacing: 4) { hostField; Text(":"); portField($f.destPort, "80") }
                 }
+                .frame(minWidth: 230)
                 .layoutPriority(1)
             case .dynamic:
                 TunnelNode("Tento Mac", icon: "laptopcomputer", caption: "port SOCKS proxy (127.0.0.1)") {
                     portField($f.listenPort, "1080")
                 }
-                .frame(maxWidth: 170)
+                .frame(width: 140)
                 arrow("SSH tunel")
                 TunnelNode("Server", icon: "server.rack", caption: "provoz jde do sítě serveru") {
                     Text(serverName).font(.system(.body, design: .monospaced)).lineLimit(1).truncationMode(.middle)
                 }
+                .frame(width: 140)
                 arrow("")
                 TunnelNode("Cíl", icon: "globe", caption: "podle aplikace") {
                     Text("kamkoli").foregroundStyle(.secondary)
@@ -516,4 +525,51 @@ struct ForwardEditorRow: View {
         if ui.autoListen || f.listenPort == 0 { f.listenPort = PortForward.suggestListen(p.1); ui.autoListen = true }
         if f.note.isEmpty { f.note = p.0 }
     }
+}
+
+/// Úprava jednoho tunelu v samostatném okně (z editoru serveru). Pracuje s kopií – Zrušit nic nezmění.
+struct TunnelEditSheet: View {
+    let title: String
+    let server: String
+    let onSave: (PortForward) -> Void
+    @StateObject private var d: TunnelDraft
+    @Environment(\.dismiss) private var dismiss
+
+    init(title: String, initial: PortForward, server: String, onSave: @escaping (PortForward) -> Void) {
+        self.title = title; self.server = server; self.onSave = onSave
+        let draft = TunnelDraft(); draft.f = initial
+        _d = StateObject(wrappedValue: draft)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(title).font(.headline)
+                    ForwardEditorRow(f: $d.f, server: server)
+                }
+                .padding(20)
+            }
+            Divider()
+            HStack {
+                if let p = d.f.problem {
+                    Label(p, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(Color.orange).lineLimit(1)
+                }
+                Spacer()
+                Button("Zrušit") { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(SKButton())
+                Button("Použít") { onSave(d.f); dismiss() }
+                    .keyboardShortcut(.defaultAction).buttonStyle(SKButton(kind: .primary))
+                    .disabled(d.f.problem != nil)
+            }
+            .padding(12)
+        }
+        .frame(width: 680, height: 470)
+    }
+}
+
+/// Cíl okna úpravy tunelu (nový / existující).
+struct TunnelSheetTarget: Identifiable {
+    let id = UUID()
+    let isNew: Bool
+    let tunnel: PortForward
 }

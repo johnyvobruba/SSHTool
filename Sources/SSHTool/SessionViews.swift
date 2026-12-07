@@ -21,8 +21,8 @@ final class SessionEditorModel: ObservableObject {
     @Published var advanced = false
     @Published var rdpAdvanced = false
     @Published var authMore = false
-    /// Rozbalené tunely v editoru (nový tunel se rozbalí sám).
-    @Published var expandedTunnels: Set<UUID> = []
+    /// Otevřené okno úpravy tunelu.
+    @Published var tunnelSheet: TunnelSheetTarget?
     init(_ session: SSHSession) {
         self.session = session
         advanced = !session.extraArgs.isEmpty || session.keepAlive > 0 || session.connectTimeout > 0 || !session.hostKeyPolicy.isEmpty
@@ -521,6 +521,12 @@ struct SessionEditor: View {
         .frame(width: 660, height: 640)
         .background(UI.sidebar)
         .tint(UI.accent)
+        .sheet(item: $m.tunnelSheet) { t in
+            TunnelEditSheet(title: t.isNew ? "Nový tunel" : "Upravit tunel", initial: t.tunnel, server: m.session.host) { f in
+                if let i = m.session.forwards.firstIndex(where: { $0.id == f.id }) { m.session.forwards[i] = f }
+                else { m.session.forwards.append(f) }
+            }
+        }
     }
 
     private func save() {
@@ -689,37 +695,28 @@ struct SessionEditor: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 ForEach($m.session.forwards) { $f in
-                    let open = m.expandedTunnels.contains(f.id)
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 8) {
-                            Toggle("", isOn: $f.enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
-                                .tip(f.enabled ? "Tunel je zapnutý – otevře se při připojení" : "Tunel je vypnutý")
-                            Image(systemName: f.kind == .dynamic ? "globe" : "arrow.left.arrow.right").foregroundStyle(.secondary)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(f.note.isEmpty ? f.summary : f.note).fontWeight(.semibold).lineLimit(1)
-                                if !f.note.isEmpty {
-                                    Text(f.summary).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                            }
-                            if f.problem != nil {
-                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.orange).tip(f.problem ?? "")
-                            }
-                            Spacer()
-                            Button(open ? "Hotovo" : "Upravit") {
-                                if open { m.expandedTunnels.remove(f.id) } else { m.expandedTunnels.insert(f.id) }
-                            }
-                            Button { m.session.forwards.removeAll { $0.id == f.id } } label: { Image(systemName: "trash") }
-                                .buttonStyle(.borderless).tip("Odebrat tunel")
+                    HStack(spacing: 8) {
+                        Toggle("", isOn: $f.enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                            .tip(f.enabled ? "Tunel je zapnutý – otevře se při připojení" : "Tunel je vypnutý")
+                        Image(systemName: f.kind == .dynamic ? "globe" : "arrow.left.arrow.right").foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(f.note.isEmpty ? f.summary : f.note).fontWeight(.semibold).lineLimit(1)
+                            Text(f.note.isEmpty ? f.kind.title : f.summary)
+                                .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
                         }
-                        if open { ForwardEditorRow(f: $f, server: m.session.host).padding(.leading, 4) }
+                        if f.problem != nil {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.orange).tip(f.problem ?? "")
+                        }
+                        Spacer()
+                        Button("Upravit…") { m.tunnelSheet = TunnelSheetTarget(isNew: false, tunnel: f) }
+                        Button { m.session.forwards.removeAll { $0.id == f.id } } label: { Image(systemName: "trash") }
+                            .buttonStyle(.borderless).tip("Odebrat tunel")
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 2)
                 }
                 Button {
-                    let n = PortForward()
-                    m.session.forwards.append(n)
-                    m.expandedTunnels.insert(n.id)
-                } label: { Label("Přidat tunel", systemImage: "plus") }
+                    m.tunnelSheet = TunnelSheetTarget(isNew: true, tunnel: PortForward())
+                } label: { Label("Přidat tunel…", systemImage: "plus") }
                 Text("Tunely se otevřou při připojení. Je-li server právě připojený, změny se po uložení použijí hned – bez odpojení. Za běhu je spravuješ i pravým tlačítkem na záložce → „Tunely…“.")
                     .font(.caption).foregroundStyle(.secondary)
             }
