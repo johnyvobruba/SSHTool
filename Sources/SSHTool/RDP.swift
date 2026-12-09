@@ -457,6 +457,12 @@ final class RDPLauncher: ObservableObject {
                     if a.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(FreeRDP.logURL(for: s)) }
                     return
                 }
+                // známá chyba (přihlášení, účet, certifikát, síť…) → srozumitelné okno s nabídnutou opravou
+                if !RDPLauncher.isRetryable(log) || !s.rdpAutoDetect, RDPDiagnosis.diagnose(log, session: s) != nil {
+                    self.endProgress(id)
+                    _ = self.showDiagnosis(log, session: s)
+                    return
+                }
                 if s.rdpAutoDetect, RDPLauncher.isRetryable(log), let step = RDPLauncher.nextStep(after: s, log: log) {
                     if step.needsConsent {
                         self.progress[id]?.setPhase("Čeká na potvrzení")

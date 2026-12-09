@@ -815,3 +815,12 @@ Bezpečnostní úpravy podle revize Project CodeGuard:
 ## 1.1.1
 
 - oprava rozlořžení 
+
+## 1.2.0
+
+- **RDP: srozumitelné chyby místo výpisu logu** – známé problémy se rozpoznají a okno rovnou řekne, co se stalo a co s tím:
+  - odmítnuté přihlášení **bez domény** → nabídne „Doplnit doménu „pennycz.local“ a připojit“ (doména podle certifikátu serveru),
+  - špatné jméno / heslo, zamčený, zakázaný nebo expirovaný účet, vypršelé heslo, „změnit heslo při příštím přihlášení“, chybějící právo na vzdálenou plochu (Remote Desktop Users),
+  - **změněný certifikát serveru** – otisk SHA-256, upozornění na možný man-in-the-middle, tlačítko „Kopírovat příkaz k ověření“ (PowerShell pro správce) a „Ověřeno – přijmout nový certifikát“ (s druhým potvrzením),
+  - nedostupný server / port, neznámý název (DNS), licence RDS, server vyžaduje NLA / nepovoluje TLS.
+  Neznámé chyby dál ukazují výpis s tlačítkem Zobrazit log.
