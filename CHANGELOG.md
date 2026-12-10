@@ -824,3 +824,7 @@ Bezpečnostní úpravy podle revize Project CodeGuard:
   - **změněný certifikát serveru** – otisk SHA-256, upozornění na možný man-in-the-middle, tlačítko „Kopírovat příkaz k ověření“ (PowerShell pro správce) a „Ověřeno – přijmout nový certifikát“ (s druhým potvrzením),
   - nedostupný server / port, neznámý název (DNS), licence RDS, server vyžaduje NLA / nepovoluje TLS.
   Neznámé chyby dál ukazují výpis s tlačítkem Zobrazit log.
+
+## 1.2.1
+
+- oprava bezpečnostnich částí. Úroveň low 

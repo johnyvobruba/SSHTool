@@ -143,7 +143,10 @@ final class LocalSSHCapture {
             d = String(d[d.index(after: at)...])
         }
         d = d.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        guard d.range(of: #"^[A-Za-z0-9._:%-]+$"#, options: .regularExpression) != nil,
+        // host ani uživatel nesmí vypadat jako volba (-…) – obrana proti vložení argumentu do dalších nástrojů
+        guard !d.hasPrefix("-"), !user.hasPrefix("-"), !jump.hasPrefix("-"),
+              user.range(of: #"^[A-Za-z0-9._@\\$-]*$"#, options: .regularExpression) != nil,
+              d.range(of: #"^[A-Za-z0-9._:%-]+$"#, options: .regularExpression) != nil,
               !["localhost", "127.0.0.1", "::1"].contains(d.lowercased()) else { return nil }
         return Target(host: d, user: user, port: port, identity: identity, jump: jump)
     }
@@ -166,6 +169,7 @@ final class LocalSSHCapture {
         s.jumpHost = t.jump
         let df = DateFormatter(); df.dateFormat = "d. M. yyyy HH:mm"
         s.notes = "Uloženo automaticky z lokálního terminálu \(df.string(from: Date()))."
+        guard AppStore.fieldProblem(s) == nil else { return }      // stejná kontrola polí jako editor a import
         store.sessions.append(s)
     }
 }

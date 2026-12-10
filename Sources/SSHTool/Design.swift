@@ -686,7 +686,7 @@ final class LatencyProbe: ObservableObject, @unchecked Sendable {
         let p = Process()
         let v6 = host.contains(":")
         p.executableURL = URL(fileURLWithPath: v6 ? "/sbin/ping6" : "/sbin/ping")
-        p.arguments = v6 ? ["-c", "1", host] : ["-c", "1", "-t", "2", "-n", host]
+        p.arguments = v6 ? ["-c", "1", "--", host] : ["-c", "1", "-t", "2", "-n", "--", host]
         let out = Pipe()
         p.standardOutput = out
         p.standardError = Pipe()

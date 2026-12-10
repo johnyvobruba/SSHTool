@@ -18,7 +18,6 @@ struct RDPDiagnosis {
     let certChanged: Bool
     let fingerprint: String?
     let certCN: String?
-    let knownHostsFile: String?
 
     // MARK: Rozpoznání
 
@@ -41,8 +40,7 @@ struct RDPDiagnosis {
         let changed = log.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") || log.contains("Host key verification failed")
         let fp = first(log, #"fingerprint for the host key sent by the remote host is ([0-9a-fA-F:]+)"#)
         let cn = first(log, #"\]: CN = ([^\s/,]+)"#) ?? first(log, #"Common Name \(CN\):\s*\n?.*?\]:\s*([A-Za-z0-9._-]+)"#)
-        let pem = first(log, #"Add correct host key in (\S+\.pem)"#)
-        func make(_ k: Kind) -> RDPDiagnosis { RDPDiagnosis(kind: k, certChanged: changed, fingerprint: fp, certCN: cn, knownHostsFile: pem) }
+        func make(_ k: Kind) -> RDPDiagnosis { RDPDiagnosis(kind: k, certChanged: changed, fingerprint: fp, certCN: cn) }
 
         let has = { (m: String) in log.contains(m) }
         if has("ACCOUNT_LOCKED_OUT") { return make(.accountLocked) }
@@ -128,6 +126,17 @@ struct RDPDiagnosis {
         return t
     }
 
+    /// Uložený (přijatý) certifikát serveru u FreeRDP: ~/.config/freerdp/server/<host>_<port>.pem.
+    /// Cesta se skládá z nastavení serveru – NE z logu (ten obsahuje i data od serveru, např. název v certifikátu).
+    static func pinnedCertURL(for s: SSHSession) -> URL? {
+        let host = s.host.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !host.isEmpty, host.range(of: #"^[a-z0-9._-]+$"#, options: .regularExpression) != nil,
+              !host.hasPrefix("."), !host.contains(".."), (1...65535).contains(s.port) else { return nil }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".config/freerdp/server", isDirectory: true)
+            .appendingPathComponent("\(host)_\(s.port).pem")
+    }
+
     /// PowerShell pro správce: SHA-256 otisk RDP certifikátu na serveru (k porovnání).
     static let verifyCommand = """
     $c = (Get-ChildItem 'Cert:\\LocalMachine\\Remote Desktop')[0]; ([Security.Cryptography.SHA256]::Create().ComputeHash($c.RawData) | ForEach-Object { $_.ToString('x2') }) -join ':'
@@ -179,9 +188,15 @@ extension RDPLauncher {
             c.informativeText = "Pokračuj jen tehdy, když správce potvrdil, že otisk na serveru je:\n\(d.fingerprint ?? "–")"
             c.addButton(withTitle: "Přijmout a připojit"); c.addButton(withTitle: "Zrušit")
             guard c.runModal() == .alertFirstButtonReturn else { return true }
-            let home = FileManager.default.homeDirectoryForCurrentUser.path
-            if let p = d.knownHostsFile, p.hasPrefix(home + "/.config/freerdp/server/"), p.hasSuffix(".pem"), !p.contains("..") {
-                try? FileManager.default.removeItem(atPath: p)        // uložený starý certifikát → při připojení se zeptá znovu
+            // uložený starý certifikát právě tohoto serveru → při připojení FreeRDP nabídne nový k potvrzení
+            if let u = RDPDiagnosis.pinnedCertURL(for: s) {
+                if FileManager.default.fileExists(atPath: u.path) { try? FileManager.default.removeItem(at: u) }
+            } else {
+                let w = NSAlert(); w.alertStyle = .warning
+                w.messageText = "Uložený certifikát nejde automaticky odebrat"
+                w.informativeText = "Pro adresu „\(s.host)“ nejde bezpečně určit soubor v ~/.config/freerdp/server/. Odeber ho ručně (název obsahuje adresu a port serveru) a připoj se znovu."
+                w.runModal()
+                return true
             }
             launch(s)
         }
