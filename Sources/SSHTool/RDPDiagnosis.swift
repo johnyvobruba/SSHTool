@@ -89,7 +89,7 @@ struct RDPDiagnosis {
         }
     }
 
-    func text(for s: SSHSession) -> String {
+    func text(for s: SSHSession, includeCert: Bool = true) -> String {
         var t: String
         switch kind {
         case .logonFailure(let d):
@@ -115,6 +115,7 @@ struct RDPDiagnosis {
         case .nlaRequired: t = "Server vyžaduje ověření NLA, ale v nastavení serveru je zvolené jiné zabezpečení. V úpravě serveru nastav Zabezpečení na Automaticky nebo NLA."
         case .tlsNotAllowed: t = "Server nepovoluje TLS bez NLA. V úpravě serveru nastav Zabezpečení na Automaticky nebo NLA."
         }
+        guard includeCert else { return t }
         var onlyCert = false
         if case .certChanged = kind { onlyCert = true }
         if certChanged && !onlyCert {
@@ -129,8 +130,8 @@ struct RDPDiagnosis {
     /// Uložený (přijatý) certifikát serveru u FreeRDP: ~/.config/freerdp/server/<host>_<port>.pem.
     /// Cesta se skládá z nastavení serveru – NE z logu (ten obsahuje i data od serveru, např. název v certifikátu).
     static func pinnedCertURL(for s: SSHSession) -> URL? {
-        let host = s.host.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !host.isEmpty, host.range(of: #"^[a-z0-9._-]+$"#, options: .regularExpression) != nil,
+        let host = s.host.trimmingCharacters(in: .whitespaces)     // FreeRDP použije název tak, jak je v /v:
+        guard !host.isEmpty, host.range(of: #"^[A-Za-z0-9._-]+$"#, options: .regularExpression) != nil,
               !host.hasPrefix("."), !host.contains(".."), (1...65535).contains(s.port) else { return nil }
         return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".config/freerdp/server", isDirectory: true)
@@ -143,39 +144,70 @@ struct RDPDiagnosis {
     """
 }
 
+extension RDPDiagnosis {
+    var icon: String {
+        switch kind {
+        case .logonFailure: return "person.crop.circle.badge.xmark"
+        case .accountLocked, .accountDisabled, .accountExpired: return "lock.circle.fill"
+        case .passwordExpired, .passwordMustChange: return "key.fill"
+        case .accountRestriction, .logonTypeNotGranted, .insufficientPrivileges: return "hand.raised.fill"
+        case .certChanged: return "lock.trianglebadge.exclamationmark"
+        case .dnsNotFound, .unreachable: return "network.slash"
+        case .licensing: return "doc.text.magnifyingglass"
+        case .nlaRequired, .tlsNotAllowed: return "shield.lefthalf.filled"
+        }
+    }
+    var tone: ThemedDialog.Tone {
+        switch kind {
+        case .certChanged: return .security
+        case .accountLocked, .accountDisabled, .accountExpired, .logonTypeNotGranted, .insufficientPrivileges,
+             .accountRestriction, .dnsNotFound, .unreachable: return .error
+        default: return .warning
+        }
+    }
+    /// Bezpečnostní poznámka do okna (certifikát se změnil a zároveň jiná chyba).
+    var certNote: String? {
+        if case .certChanged = kind { return nil }
+        return certChanged ? "Certifikát serveru se od minula změnil. Než se znovu přihlásíš, ověř jeho otisk se správcem serveru – mohlo by jít o útok typu man-in-the-middle." : nil
+    }
+    /// Technický detail: otisk certifikátu.
+    var certDetails: String? {
+        guard certChanged, let fp = fingerprint else { return nil }
+        return "Otisk certifikátu (SHA-256):\n\(fp)" + (certCN.map { "\nVystaven pro: \($0)" } ?? "")
+    }
+}
+
 extension RDPLauncher {
     /// Okno se srozumitelnou chybou a nabídnutou opravou. Vrací false, když chybu nezná (→ obecné okno).
     func showDiagnosis(_ log: String, session s: SSHSession) -> Bool {
         guard let d = RDPDiagnosis.diagnose(log, session: s) else { return false }
-        let a = NSAlert()
-        a.alertStyle = d.certChanged ? .critical : .warning
-        a.messageText = "RDP „\(s.name)“: \(d.title)"
-        a.informativeText = d.text(for: s)
 
-        enum Action { case none, fixDomain(String), acceptCert, copyVerify, editLog }
+        enum Action { case none, fixDomain(String), acceptCert, copyVerify, showLog }
+        var buttons: [ThemedDialogButton] = []
         var actions: [Action] = []
         if case .logonFailure(let dom?) = d.kind {
-            a.addButton(withTitle: "Doplnit doménu „\(dom)“ a připojit"); actions.append(.fixDomain(dom))
+            buttons.append(ThemedDialogButton(title: "Doplnit doménu „\(dom)“ a připojit", role: .primary)); actions.append(.fixDomain(dom))
         }
         if case .certChanged = d.kind {
-            a.addButton(withTitle: "Ověřeno – přijmout nový certifikát"); actions.append(.acceptCert)
+            buttons.append(ThemedDialogButton(title: "Ověřeno – přijmout nový certifikát", role: .danger)); actions.append(.acceptCert)
         }
-        a.addButton(withTitle: "Zavřít"); actions.append(.none)
-        if d.certChanged { a.addButton(withTitle: "Kopírovat příkaz k ověření"); actions.append(.copyVerify) }
-        a.addButton(withTitle: "Zobrazit log"); actions.append(.editLog)
+        buttons.append(ThemedDialogButton(title: "Zavřít", role: .cancel)); actions.append(.none)
+        if d.certChanged { buttons.append(ThemedDialogButton(title: "Kopírovat příkaz k ověření")); actions.append(.copyVerify) }
+        buttons.append(ThemedDialogButton(title: "Zobrazit log")); actions.append(.showLog)
 
-        let r = a.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        let r = ThemedDialog.run(title: "RDP „\(s.name)“: \(d.title)", message: d.text(for: s, includeCert: false),
+                                 icon: d.icon, tone: d.tone, note: d.certNote, details: d.certDetails, buttons: buttons)
         guard actions.indices.contains(r) else { return true }
         switch actions[r] {
         case .none: break
-        case .editLog: NSWorkspace.shared.open(FreeRDP.logURL(for: s))
+        case .showLog: NSWorkspace.shared.open(FreeRDP.logURL(for: s))
         case .copyVerify:
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(RDPDiagnosis.verifyCommand, forType: .string)
-            let i = NSAlert()
-            i.messageText = "Příkaz zkopírován"
-            i.informativeText = "Správce ho spustí v PowerShellu na serveru (jako správce). Výsledek musí odpovídat otisku:\n\(d.fingerprint ?? "–")"
-            i.runModal()
+            ThemedDialog.run(title: "Příkaz zkopírován",
+                             message: "Správce ho spustí v PowerShellu na serveru (jako správce). Výsledek musí odpovídat otisku níže.",
+                             icon: "doc.on.clipboard.fill", tone: .info, details: d.fingerprint,
+                             buttons: [ThemedDialogButton(title: "OK", role: .primary)])
         case .fixDomain(let dom):
             var n = s
             n.rdpDomain = dom
@@ -183,21 +215,21 @@ extension RDPLauncher {
             launch(n)
         case .acceptCert:
             // druhé potvrzení – přijetí změněného certifikátu je bezpečnostní rozhodnutí
-            let c = NSAlert(); c.alertStyle = .critical
-            c.messageText = "Opravdu přijmout nový certifikát?"
-            c.informativeText = "Pokračuj jen tehdy, když správce potvrdil, že otisk na serveru je:\n\(d.fingerprint ?? "–")"
-            c.addButton(withTitle: "Přijmout a připojit"); c.addButton(withTitle: "Zrušit")
-            guard c.runModal() == .alertFirstButtonReturn else { return true }
+            let c = ThemedDialog.run(title: "Opravdu přijmout nový certifikát?",
+                                     message: "Pokračuj jen tehdy, když správce potvrdil, že otisk certifikátu na serveru je stejný jako níže.",
+                                     icon: "lock.trianglebadge.exclamationmark", tone: .security, details: d.fingerprint,
+                                     buttons: [ThemedDialogButton(title: "Zrušit", role: .cancel),
+                                               ThemedDialogButton(title: "Přijmout a připojit", role: .danger)])
+            guard c == 1 else { return true }
             // uložený starý certifikát právě tohoto serveru → při připojení FreeRDP nabídne nový k potvrzení
-            if let u = RDPDiagnosis.pinnedCertURL(for: s) {
-                if FileManager.default.fileExists(atPath: u.path) { try? FileManager.default.removeItem(at: u) }
-            } else {
-                let w = NSAlert(); w.alertStyle = .warning
-                w.messageText = "Uložený certifikát nejde automaticky odebrat"
-                w.informativeText = "Pro adresu „\(s.host)“ nejde bezpečně určit soubor v ~/.config/freerdp/server/. Odeber ho ručně (název obsahuje adresu a port serveru) a připoj se znovu."
-                w.runModal()
+            guard let u = RDPDiagnosis.pinnedCertURL(for: s) else {
+                ThemedDialog.run(title: "Uložený certifikát nejde automaticky odebrat",
+                                 message: "Pro adresu „\(s.host)“ nejde bezpečně určit soubor v ~/.config/freerdp/server/. Odeber ho ručně (název obsahuje adresu a port serveru) a připoj se znovu.",
+                                 icon: "exclamationmark.triangle.fill", tone: .warning,
+                                 buttons: [ThemedDialogButton(title: "OK", role: .primary)])
                 return true
             }
+            if FileManager.default.fileExists(atPath: u.path) { try? FileManager.default.removeItem(at: u) }
             launch(s)
         }
         return true

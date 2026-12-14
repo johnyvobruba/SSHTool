@@ -311,6 +311,11 @@ final class RDPLauncher: ObservableObject {
     /// Chyby, u kterých má smysl zkusit kompatibilnější nastavení (grafika, transport, vyjednání zabezpečení).
     private static let retryMarkers = ["TRANSPORT_FAILED", "wait_for_activation", "ACTIVATION", "SECURITY_NEGO",
                                        "nla_recv", "nla_client", "credssp", "CredSSP", "post_connect"]
+    /// Konečné chyby, po kterých FreeRDP jen ukazuje vlastní chybové okno – proces se ukončí a chybu ukáže SSHTool.
+    nonisolated static let fatalMarkers = ["LOGON_FAILURE", "WRONG_PASSWORD", "AUTHENTICATION_FAILED", "ACCOUNT_LOCKED_OUT",
+                                           "ACCOUNT_DISABLED", "ACCOUNT_EXPIRED", "PASSWORD_EXPIRED", "PASSWORD_CERTAINLY_EXPIRED",
+                                           "PASSWORD_MUST_CHANGE", "ACCOUNT_RESTRICTION", "LOGON_TYPE_NOT_GRANTED",
+                                           "INSUFFICIENT_PRIVILEGES", "DNS_NAME_NOT_FOUND", "ERRCONNECT_CONNECT_FAILED"]
     /// Chyby, kde další pokus nic nevyřeší (heslo, účet, certifikát, síť, zrušení) – neopakovat.
     private static let noRetryMarkers = ["LOGON_FAILURE", "AUTHENTICATION_FAILED", "PASSWORD", "ACCOUNT_", "LOGON_TYPE",
                                          "WRONG_PASSWORD", "ACCESS_DENIED", "CONNECT_CANCELLED", "DNS_NAME_NOT_FOUND",
@@ -405,6 +410,11 @@ final class RDPLauncher: ObservableObject {
             guard !d.isEmpty else { h.readabilityHandler = nil; return }
             let text = String(decoding: d, as: UTF8.self)
             sink.write(text)
+            // Známá konečná chyba (přihlášení, účet, DNS…) → FreeRDP by ukázal vlastní anglické okno mimo design
+            // aplikace a čekal na „cancel“. Ukončit ho; srozumitelnou chybu ukáže SSHTool (RDPDiagnosis).
+            if !loggedOn.value, RDPLauncher.fatalMarkers.contains(where: { text.contains($0) }) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { if p.isRunning { p.terminate() } }
+            }
             if !loggedOn.value, let ph = RDPLauncher.phase(in: text) {
                 DispatchQueue.main.async { self.progress[s.id]?.setPhase(ph) }
             }
@@ -474,15 +484,13 @@ final class RDPLauncher: ObservableObject {
                 self.endProgress(id)
                 let lines = log.split(whereSeparator: \.isNewline).map(String.init)
                     .filter { $0.contains("ERROR") || $0.contains("error") || $0.contains("failed") }
-                let a = NSAlert()
-                a.messageText = "RDP „\(name)“ se nepřipojilo (kód \(code))"
-                var info = lines.suffix(4).joined(separator: "\n")
-                if info.isEmpty { info = "FreeRDP skončil chybou. Zkontroluj host, port a přihlašovací údaje." }
-                if tuned { info += "\n\nZkoušel jsem i kompatibilní režim (bez GFX/UDP, 24 bit\(s.rdpSecurity == "tls" ? ", TLS" : ""))." }
-                a.informativeText = info
-                a.addButton(withTitle: "OK")
-                a.addButton(withTitle: "Zobrazit log")
-                if a.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(FreeRDP.logURL(for: s)) }
+                var msg = "FreeRDP skončil chybou (kód \(code)). Zkontroluj adresu, port a přihlašovací údaje; podrobnosti jsou v logu."
+                if tuned { msg += "\n\nZkoušel jsem i kompatibilní režim (bez GFX/UDP, 24 bit\(s.rdpSecurity == "tls" ? ", TLS" : ""))." }
+                let r = ThemedDialog.run(title: "RDP „\(name)“ se nepřipojilo", message: msg,
+                                         icon: "exclamationmark.triangle.fill", tone: .error,
+                                         details: lines.suffix(4).joined(separator: "\n"),
+                                         buttons: [ThemedDialogButton(title: "Zobrazit log"), ThemedDialogButton(title: "OK", role: .primary)])
+                if r == 0 { NSWorkspace.shared.open(FreeRDP.logURL(for: s)) }
             }
         }
         // panel s průběhem (při kompatibilním pokusu stejný panel, další číslo pokusu)

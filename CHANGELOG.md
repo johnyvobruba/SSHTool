@@ -828,3 +828,10 @@ Bezpečnostní úpravy podle revize Project CodeGuard:
 ## 1.2.1
 
 - oprava bezpečnostnich částí. Úroveň low 
+
+## 1.3.0
+
+- **Chyby RDP v designu aplikace:** místo šedého systémového okna (a anglického okna FreeRDP „ERRCONNECT_LOGON_FAILURE … cancel“) se ukáže okno v barvách zvoleného profilu – barevná dlaždice s ikonou podle druhu chyby, srozumitelný nadpis a vysvětlení, zvýrazněné bezpečnostní upozornění (změněný certifikát) a technický detail (otisk certifikátu) zvlášť. Hlavní akce (např. „Doplnit doménu a připojit“) je zvýrazněná, Enter / Esc fungují.
+- Při známé konečné chybě (špatné přihlášení, zamčený / zakázaný účet, heslo, oprávnění, DNS, nedostupný server) SSHTool okno FreeRDP rovnou zavře a ukáže vlastní – už není potřeba klikat na „cancel“.
+- Obecné okno „RDP se nepřipojilo“ je také v designu aplikace (poslední chybové řádky jako detail, tlačítko Zobrazit log).
+- Oprava: odebrání uloženého certifikátu RDP najde soubor i u serverů zadaných velkými písmeny.
