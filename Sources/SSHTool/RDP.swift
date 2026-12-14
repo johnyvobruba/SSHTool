@@ -405,6 +405,8 @@ final class RDPLauncher: ObservableObject {
                                       "FreeRDP: \(bin)\nArgumenty: \(shown)\(password == nil ? "" : " /p:********")\n\n",
                               secret: password)
         let loggedOn = Box<Bool>(false), persisted = Box<Bool>(false)
+        /// FreeRDP ukončil SSHTool kvůli známé chybě (jeho vlastní okno se zavře, chybu ukáže SSHTool).
+        let killedForError = Box<Bool>(false)
         errPipe.fileHandleForReading.readabilityHandler = { h in
             let d = h.availableData
             guard !d.isEmpty else { h.readabilityHandler = nil; return }
@@ -412,7 +414,8 @@ final class RDPLauncher: ObservableObject {
             sink.write(text)
             // Známá konečná chyba (přihlášení, účet, DNS…) → FreeRDP by ukázal vlastní anglické okno mimo design
             // aplikace a čekal na „cancel“. Ukončit ho; srozumitelnou chybu ukáže SSHTool (RDPDiagnosis).
-            if !loggedOn.value, RDPLauncher.fatalMarkers.contains(where: { text.contains($0) }) {
+            if !loggedOn.value, !killedForError.value, RDPLauncher.fatalMarkers.contains(where: { text.contains($0) }) {
+                killedForError.value = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { if p.isRunning { p.terminate() } }
             }
             if !loggedOn.value, let ph = RDPLauncher.phase(in: text) {
@@ -452,8 +455,10 @@ final class RDPLauncher: ObservableObject {
                 // relace proběhla (přihlášení) nebo ji ukončil uživatel → zavření okna není chyba
                 if loggedOn.value || byUser { self.endProgress(id); return }
                 // rychlé ukončení s chybou = chyba připojení / přihlášení
-                guard code != 0, Date().timeIntervalSince(started) < 90 else { self.endProgress(id); return }
-                if errBox.value.contains("CONNECT_CANCELLED") { self.endProgress(id); return }   // zrušeno uživatelem (okno/dialog)
+                let killed = killedForError.value
+                guard killed || (code != 0 && Date().timeIntervalSince(started) < 90) else { self.endProgress(id); return }
+                // zrušeno uživatelem (okno / dialog) – ale ne když FreeRDP ukončil SSHTool kvůli chybě (po SIGTERM hlásí také CANCELLED)
+                if !killed, errBox.value.contains("CONNECT_CANCELLED") { self.endProgress(id); return }
                 let log = errBox.value
                 // chybí NTLM (vadné sestavení) → NLA nemůže projít; nenabízet downgrade na TLS, říct proč
                 if RDPLauncher.ntlmBroken(log), RDPLauncher.nlaFailed(log) {
@@ -468,7 +473,7 @@ final class RDPLauncher: ObservableObject {
                     return
                 }
                 // známá chyba (přihlášení, účet, certifikát, síť…) → srozumitelné okno s nabídnutou opravou
-                if !RDPLauncher.isRetryable(log) || !s.rdpAutoDetect, RDPDiagnosis.diagnose(log, session: s) != nil {
+                if killed || !RDPLauncher.isRetryable(log) || !s.rdpAutoDetect, RDPDiagnosis.diagnose(log, session: s) != nil {
                     self.endProgress(id)
                     _ = self.showDiagnosis(log, session: s)
                     return

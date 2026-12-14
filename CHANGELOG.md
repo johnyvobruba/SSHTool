@@ -835,3 +835,7 @@ Bezpečnostní úpravy podle revize Project CodeGuard:
 - Při známé konečné chybě (špatné přihlášení, zamčený / zakázaný účet, heslo, oprávnění, DNS, nedostupný server) SSHTool okno FreeRDP rovnou zavře a ukáže vlastní – už není potřeba klikat na „cancel“.
 - Obecné okno „RDP se nepřipojilo“ je také v designu aplikace (poslední chybové řádky jako detail, tlačítko Zobrazit log).
 - Oprava: odebrání uloženého certifikátu RDP najde soubor i u serverů zadaných velkými písmeny.
+
+## 1.3.1
+
+- **Oprava:** po ukončení okna FreeRDP kvůli známé chybě (např. špatné přihlášení) se nezobrazila hláška SSHTool. FreeRDP po ukončení hlásí „zrušeno“, což SSHTool bral jako zrušení uživatelem. Teď se okno s chybou v designu aplikace zobrazí vždy.
