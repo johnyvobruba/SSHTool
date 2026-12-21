@@ -311,10 +311,46 @@ final class SSHTerminalView: TerminalView, TerminalViewDelegate {
         _ = process.updateWindowSize(&ws)
     }
 
+    /// Odkaz z terminálu (⌘ + klik). Cíl posílá server a zobrazený text s ním nemusí souhlasit → jen http/https
+    /// a u nového serveru dotaz se skutečnou adresou. Soubory, smb:// a adresy jiných aplikací se neotevírají.
+    func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+        LinkOpener.open(link)
+    }
+
     func setTerminalTitle(source: TerminalView, title: String) {}
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     func scrolled(source: TerminalView, position: Double) {}
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+}
+
+@MainActor
+enum LinkOpener {
+    private static var allowed = Set<String>()          // servery potvrzené od spuštění aplikace
+
+    static func open(_ link: String) {
+        let text = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let c = URLComponents(string: text), let url = c.url, let scheme = c.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = c.host?.lowercased(), !host.isEmpty, c.user == nil, c.password == nil else {
+            let a = NSAlert()
+            a.messageText = "Odkaz se z bezpečnostních důvodů neotevře"
+            a.informativeText = "Z terminálu jdou otevřít jen běžné webové adresy (http, https). Cíl odkazu:\n\n\(text.prefix(500))"
+            a.addButton(withTitle: "Zavřít"); a.addButton(withTitle: "Kopírovat adresu")
+            if a.runModal() == .alertSecondButtonReturn {
+                NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
+            }
+            return
+        }
+        let key = scheme + "://" + host
+        if !allowed.contains(key) {
+            let a = NSAlert()
+            a.messageText = "Otevřít odkaz na \(host)?"
+            a.informativeText = "Skutečný cíl odkazu (text v terminálu může být jiný):\n\n\(text.prefix(500))\n\nDo ukončení SSHTool se na tento server už nezeptá."
+            a.addButton(withTitle: "Otevřít"); a.addButton(withTitle: "Zrušit")
+            guard a.runModal() == .alertFirstButtonReturn else { return }
+            allowed.insert(key)
+        }
+        NSWorkspace.shared.open(url)
+    }
 }
 
 /// Delegát LocalProcessu: výstup ssh → highlighter → terminál.

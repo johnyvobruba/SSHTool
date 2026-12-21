@@ -184,7 +184,13 @@ final class TabManager: ObservableObject {
     }
     @Published var quickTarget = ""
     /// Broadcast: vstup z aktivní relace se posílá i do ostatních (viz broadcastTargets).
-    @Published var broadcast = false
+    @Published var broadcast = false { didSet { if !broadcast { broadcastIDs = [] } } }
+    /// Relace potvrzené při zapnutí broadcastu. Později otevřené záložky se samy nepřidají.
+    @Published private(set) var broadcastIDs = Set<UUID>()
+    /// Píše se do relace, ze které se vstup šíří dál?
+    func broadcasts(from id: UUID) -> Bool { broadcast && broadcastIDs.contains(id) }
+    /// Pro dotaz při ukončení aplikace.
+    static weak var shared: TabManager?
     static let maxPanes = 4
     @Published var pickerQuery = ""
     /// Viditelnost levého panelu se session (⌃⌘S / tlačítko v liště záložek).
@@ -334,7 +340,7 @@ final class TabManager: ObservableObject {
     private func register(_ t: TerminalTab) {
         tabObservers[t.id] = t.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         t.view.onUserInput = { [weak self, weak t] data in
-            guard let self, let t, self.broadcast, t.id == self.selectedID else { return }
+            guard let self, let t, self.broadcasts(from: t.id), t.id == self.selectedID else { return }
             for other in self.broadcastTargets where other.id != t.id { other.view.sendRaw(data) }
         }
         t.view.onFocus = { [weak self, weak t] in
@@ -400,9 +406,11 @@ final class TabManager: ObservableObject {
 
     // MARK: Broadcast vstupu
 
-    /// Cíle: při rozdělení viditelné panely, jinak všechny běžící záložky (bez lokálních terminálů).
+    /// Kandidáti při zapnutí: při rozdělení viditelné panely, jinak všechny běžící záložky (bez lokálních terminálů).
+    /// Zapnutý broadcast: jen potvrzené relace, které ještě běží.
     var broadcastTargets: [TerminalTab] {
-        if let p = panes { return p.compactMap { tab($0) }.filter { $0.running } }
+        if broadcast { return allTabs.filter { $0.running && broadcastIDs.contains($0.id) } }
+        if let p = panes { return p.compactMap { tab($0) }.filter { $0.running && $0.kind != .ftp } }
         return allTabs.filter { $0.running && $0.kind != .local && $0.kind != .ftp }
     }
 
@@ -422,12 +430,12 @@ final class TabManager: ObservableObject {
         a.messageText = "Zapnout broadcast vstupu?"
         a.informativeText = "Vše, co napíšeš nebo vložíš do aktivní relace, se současně odešle do \(targets.count) relací:\n\n"
             + targets.map { "• \($0.title) (\($0.subtitle))" }.joined(separator: "\n")
-            + "\n\nPozor: příkazy měnící konfiguraci se provedou na všech zařízeních."
+            + "\n\nPozor: příkazy měnící konfiguraci se provedou na všech zařízeních. Později otevřené záložky se nepřidají – pro jejich přidání broadcast vypni a znovu zapni."
             + { let n = targets.filter { $0.session.envTag == "prod" }.count
                 return n > 0 ? "\n\n⚠️ \(n) z cílů je PRODUKČNÍ zařízení." : "" }()
         a.addButton(withTitle: "Zapnout broadcast")
         a.addButton(withTitle: "Zrušit")
-        if a.runModal() == .alertFirstButtonReturn { broadcast = true }
+        if a.runModal() == .alertFirstButtonReturn { broadcastIDs = Set(targets.map(\.id)); broadcast = true }
     }
 
     // MARK: Rychlé připojení (⇧⌘K)
@@ -510,11 +518,18 @@ final class TabManager: ObservableObject {
         if selectedID == id { selectedID = tabs.isEmpty ? nil : tabs[min(i, tabs.count - 1)].id }
     }
 
+    /// Aktuálně uložené nastavení serveru (upravená adresa, heslo, tunely…); dočasné relace zůstávají beze změny.
+    private func current(_ s: SSHSession) -> SSHSession {
+        guard let n = AppStore.shared?.session(s.id), n.proto == s.proto else { return s }
+        return n
+    }
+
     func reconnect(_ id: UUID) {
         if let di = detached.firstIndex(where: { $0.id == id }) {
             let old = detached[di]
             old.view.stop()
-            let t = TerminalTab(session: old.session, kind: old.kind, serial: old.serial)
+            let t = TerminalTab(session: current(old.session), kind: old.kind, serial: old.serial)
+            if broadcastIDs.remove(id) != nil { broadcastIDs.insert(t.id) }
             t.customTitle = old.customTitle
             tabObservers[id] = nil
             register(t)
@@ -525,7 +540,9 @@ final class TabManager: ObservableObject {
         }
         guard let i = index(id) else { return }
         tabs[i].view.stop()
-        let t = TerminalTab(session: tabs[i].session, kind: tabs[i].kind, serial: tabs[i].serial)
+        let t = TerminalTab(session: current(tabs[i].session), kind: tabs[i].kind, serial: tabs[i].serial)
+        t.customTitle = tabs[i].customTitle
+        if broadcastIDs.remove(id) != nil { broadcastIDs.insert(t.id) }
         register(t)
         tabs[i] = t
         if var p = panes, let pi = p.firstIndex(of: id) { p[pi] = t.id; panes = p }
@@ -722,6 +739,7 @@ struct MainView: View {
             ZoomGesture.shared.install()
             serial.start()
             Updater.shared.checkOnLaunch()
+            TabManager.shared = tabs
             let t = tabs
             RDPLauncher.shared.onChange = { [weak t] in t?.objectWillChange.send() }   // tečka stavu RDP v levém panelu
         }

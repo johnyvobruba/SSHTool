@@ -67,7 +67,7 @@ extension TabManager {
     func insertSnippet(_ s: Snippet, run: Bool) {
         guard let t = selected, t.running else { NSSound.beep(); return }
         if run {
-            let targets = broadcast ? broadcastTargets : [t]
+            let targets = broadcasts(from: t.id) ? broadcastTargets : [t]
             let prod = targets.filter { $0.session.envTag == "prod" }
             if !prod.isEmpty || targets.count > 1 {
                 let a = NSAlert()

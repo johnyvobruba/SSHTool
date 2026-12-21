@@ -60,7 +60,14 @@ enum ServerImporter {
     // MARK: .rdp (Microsoft Remote Desktop)
 
     static func rdpFile(_ data: Data, name: String) throws -> SSHSession {
-        let text = String(data: data, encoding: .utf16LittleEndian) ?? String(data: data, encoding: .utf8) ?? ""
+        // kódování podle BOM; bez něj UTF-16 poznat podle nulových bajtů (Windows ukládá UTF-16, Mac často UTF-8)
+        let head = [UInt8](data.prefix(200))
+        let enc: String.Encoding
+        if head.starts(with: [0xFF, 0xFE]) { enc = .utf16LittleEndian }
+        else if head.starts(with: [0xFE, 0xFF]) { enc = .utf16BigEndian }
+        else if head.contains(0) { enc = head.first == 0 ? .utf16BigEndian : .utf16LittleEndian }
+        else { enc = .utf8 }
+        let text = String(data: data, encoding: enc) ?? String(data: data, encoding: .windowsCP1250) ?? ""
         var kv: [String: String] = [:]
         for line in text.components(separatedBy: .newlines) {
             let parts = line.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)

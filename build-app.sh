@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 
 APP_NAME="SSHTool"
 BUNDLE_ID="cz.local.sshtool"
-VERSION="${VERSION_OVERRIDE:-1.3.1}"
+VERSION="${VERSION_OVERRIDE:-1.4.0}"
 
 # Aktualizace z GitHub Releases: owner/repo (env GITHUB_REPO > git remote origin) a veřejný klíč podpisu
 UPDATE_REPO="${GITHUB_REPO:-}"
@@ -202,7 +202,26 @@ if [[ -d "$RDP_APP" ]]; then
   elif [[ -f "$APP/Contents/Resources/AppIcon.icns" ]]; then
     cp "$APP/Contents/Resources/AppIcon.icns" "$RDP_APP/Contents/Resources/"
   fi
-  codesign --force --sign "$IDENTITY" "$RDP_APP"
+  # Hardened runtime i pro RDP klienta (blokuje vložení knihoven přes DYLD_*). Přibalené knihovny nemají Team ID,
+  # proto výjimka z kontroly knihoven. Když by se klient takto nespustil, podepíše se jako dřív (RDP musí fungovat).
+  ENT="build/rdp.entitlements"
+  cat > "$ENT" <<'ENTPLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.disable-library-validation</key><true/>
+</dict>
+</plist>
+ENTPLIST
+  codesign --force --options runtime --entitlements "$ENT" --sign "$IDENTITY" "$RDP_APP"
+  RDP_VERSION="$( ("$RDP_APP/Contents/MacOS/sdl-freerdp" /version 2>&1 || true) | head -5)"
+  if printf '%s' "$RDP_VERSION" | grep -qi "freerdp"; then
+    echo "  + RDP klient: hardened runtime"
+  else
+    echo "  ! RDP klient se s hardened runtime nespustil – podepisuji bez něj"
+    codesign --force --sign "$IDENTITY" "$RDP_APP"
+  fi
 fi
 codesign --force --options runtime --sign "$IDENTITY" "$APP"
 

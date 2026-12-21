@@ -32,10 +32,11 @@ enum AskPass {
         // Přes jump host (ProxyJump) běží dvě přihlášení: uložené heslo patří jen cílovému serveru.
         // Výzvu jiného hostu (jump host – i podvržený z importovaného profilu) obslouží dialog na ruční zadání.
         let env = ProcessInfo.processInfo.environment
-        if env["SSHTOOL_JUMP"] == "1", p.contains("password") {
+        // Kontroluje se vždy: jump host může být nastavený jen v ~/.ssh/config a SSHTool o něm neví.
+        if p.contains("password") {
             let target = (env["SSHTOOL_TARGET"] ?? "").lowercased()
             let asked = promptHost(prompt)?.lowercased()
-            if target.isEmpty || asked != target {
+            if !isTarget(asked, target, jump: env["SSHTOOL_JUMP"] == "1") {
                 let who = asked ?? "jiný server (jump host)"
                 guard let typed = ExternalSecrets.askSecret("SSHTool – heslo pro \(who)",
                         "Výzva nepatří cílovému serveru relace, uložené heslo se proto nepoužije.\n\n\(prompt.trimmingCharacters(in: .whitespacesAndNewlines))") else {
@@ -67,6 +68,39 @@ enum AskPass {
         guard let secret = KeychainStore.password(for: sessionID) else { exit(1) }
         FileHandle.standardOutput.write(Data((secret + "\n").utf8))
         exit(0)
+    }
+
+    /// Patří výzva cílovému serveru relace? Alias z ~/.ssh/config se porovná se skutečným názvem (ssh -G).
+    private static func isTarget(_ asked: String?, _ target: String, jump: Bool) -> Bool {
+        if target.isEmpty { return false }
+        if asked == target { return true }
+        let cfg = sshConfig(target)
+        if let asked { return cfg["hostname"]?.lowercased() == asked }
+        // výzva bez názvu serveru: jen když v cestě žádný jump host není
+        let viaJump = [cfg["proxyjump"], cfg["proxycommand"]].contains { v in v.map { !$0.isEmpty && $0 != "none" } ?? false }
+        return !jump && !cfg.isEmpty && !viaJump
+    }
+
+    /// Výsledná konfigurace ssh pro server (`ssh -G`, nic nepřipojuje). Prázdné = nejde zjistit.
+    private static func sshConfig(_ host: String) -> [String: String] {
+        guard !host.hasPrefix("-") else { return [:] }
+        let p = Process(), out = Pipe()
+        p.executableURL = URL(fileURLWithPath: SSHBinary.system)
+        p.arguments = ["-G", "--", host]
+        var env = ProcessInfo.sanitizedEnvironment
+        for k in ["SSH_ASKPASS", "SSHTOOL_SESSION_ID"] { env.removeValue(forKey: k) }
+        p.environment = env
+        p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
+        do { try p.run() } catch { return [:] }
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else { return [:] }
+        var d: [String: String] = [:]
+        for l in text.split(whereSeparator: \.isNewline) {
+            let kv = l.split(separator: " ", maxSplits: 1).map(String.init)
+            if kv.count == 2, d[kv[0].lowercased()] == nil { d[kv[0].lowercased()] = kv[1].trimmingCharacters(in: .whitespaces) }
+        }
+        return d
     }
 
     /// Host z výzvy ssh: „user@host's password:“ nebo „(user@host) Password:“; nil = výzva bez hostu.

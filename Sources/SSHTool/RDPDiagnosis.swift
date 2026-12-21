@@ -54,7 +54,7 @@ struct RDPDiagnosis {
         if has("LOGON_FAILURE") || has("WRONG_PASSWORD") || has("AUTHENTICATION_FAILED") {
             let user = s.user
             let noDomain = s.rdpDomain.trimmingCharacters(in: .whitespaces).isEmpty && !user.contains("\\") && !user.contains("@")
-            return make(.logonFailure(suggestedDomain: noDomain ? domain(fromCN: cn) : nil))
+            return make(.logonFailure(suggestedDomain: noDomain && !changed ? domain(fromCN: cn) : nil))      // změněnému certifikátu nevěřit
         }
         // certifikát odmítnut a dál se nepokračovalo (nedošlo na NLA / přihlášení)
         if changed && !has("nla_recv") && !has("CONNECTION_STATE_NLA") { return make(.certChanged) }

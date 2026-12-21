@@ -31,7 +31,7 @@ final class LocalSSHCapture {
             guard let argv = Self.arguments(pid), let exe = argv.first,
                   (exe as NSString).lastPathComponent == "ssh" else { continue }
             seen.insert(pid)
-            if let t = Self.parse(Array(argv.dropFirst())) { Self.save(t) }
+            if let t = Self.parse(Array(argv.dropFirst())) { Self.resolveAndSave(t) }
         }
         if seen.count > 1000 { seen.removeAll() }
     }
@@ -76,18 +76,21 @@ final class LocalSSHCapture {
 
     // MARK: Argumenty ssh
 
-    struct Target: Equatable { var host: String; var user: String; var port: Int; var identity: String; var jump: String }
+    struct Target: Equatable { var host: String; var user: String; var port: Int; var identity: String; var jump: String
+        var portGiven = false                        // port byl v příkazu (jinak ho může určovat ~/.ssh/config)
+    }
 
     /// `ssh [volby] [user@]host [příkaz]` → cíl. nil = nejde o přihlášení na server (ssh -V, -O, -Q, -W, git…).
     nonisolated static func parse(_ a: [String]) -> Target? {
         let withArg: Set<Character> = Set("BbcDEeFIiJLlmOoPpQRSWw")
+        var portGiven = false
         var user = "", port = 22, identity = "", jump = "", userFromOption = false
         var dest: String?
         var i = 0
         func opt(_ c: Character, _ v: String) -> Bool {
             switch c {
             case "l": user = v; userFromOption = true
-            case "p": port = Int(v) ?? port
+            case "p": port = Int(v) ?? port; portGiven = true
             case "i": identity = v
             case "J": jump = v
             case "o":
@@ -95,7 +98,7 @@ final class LocalSSHCapture {
                 guard parts.count == 2 else { break }
                 switch parts[0].lowercased() {
                 case "user": user = parts[1]; userFromOption = true
-                case "port": port = Int(parts[1]) ?? port
+                case "port": port = Int(parts[1]) ?? port; portGiven = true
                 case "identityfile": identity = parts[1]
                 case "proxyjump": jump = parts[1]
                 default: break
@@ -135,7 +138,7 @@ final class LocalSSHCapture {
             d = String(d.dropFirst(6))
             if let slash = d.firstIndex(of: "/") { d = String(d[..<slash]) }
             if let colon = d.lastIndex(of: ":"), !d.contains("["), let p = Int(d[d.index(after: colon)...]) {
-                port = p; d = String(d[..<colon])
+                port = p; portGiven = true; d = String(d[..<colon])
             }
         }
         if let at = d.lastIndex(of: "@") {
@@ -148,10 +151,33 @@ final class LocalSSHCapture {
               user.range(of: #"^[A-Za-z0-9._@\\$-]*$"#, options: .regularExpression) != nil,
               d.range(of: #"^[A-Za-z0-9._:%-]+$"#, options: .regularExpression) != nil,
               !["localhost", "127.0.0.1", "::1"].contains(d.lowercased()) else { return nil }
-        return Target(host: d, user: user, port: port, identity: identity, jump: jump)
+        return Target(host: d, user: user, port: port, identity: identity, jump: jump, portGiven: portGiven)
     }
 
     // MARK: Uložení
+
+    /// Bez portu v příkazu: skutečný port zjistit z konfigurace ssh (`ssh -G`, nic nepřipojuje). Uložený server totiž
+    /// předává port vždy a výchozích 22 by přebilo nastavení aliasu v ~/.ssh/config.
+    static func resolveAndSave(_ t: Target) {
+        guard !t.portGiven else { save(t); return }
+        Task.detached(priority: .utility) {
+            var r = t
+            let p = Process(), out = Pipe()
+            p.executableURL = URL(fileURLWithPath: SSHBinary.system)
+            p.arguments = ["-G", "--", t.host]
+            p.environment = ProcessInfo.sanitizedEnvironment
+            p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
+            if (try? p.run()) != nil {
+                let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                p.waitUntilExit()
+                for l in text.split(whereSeparator: \.isNewline) where l.lowercased().hasPrefix("port ") {
+                    if let n = Int(l.dropFirst(5).trimmingCharacters(in: .whitespaces)), (1...65535).contains(n) { r.port = n }
+                    break
+                }
+            }
+            await MainActor.run { [r] in save(r) }
+        }
+    }
 
     static func save(_ t: Target) {
         guard let store = AppStore.shared else { return }

@@ -839,3 +839,23 @@ Bezpečnostní úpravy podle revize Project CodeGuard:
 ## 1.3.1
 
 - **Oprava:** po ukončení okna FreeRDP kvůli známé chybě (např. špatné přihlášení) se nezobrazila hláška SSHTool. FreeRDP po ukončení hlásí „zrušeno“, což SSHTool bral jako zrušení uživatelem. Teď se okno s chybou v designu aplikace zobrazí vždy.
+
+## 1.4.0
+
+**Ochrana dat**
+- Nečitelný nebo poškozený seznam serverů se už nepřepíše prázdným: původní soubor zůstane uložený stranou, načtou se všechny čitelné záznamy (nebo poslední záloha) a SSHTool to oznámí. Seznam serverů se denně zálohuje (5 posledních, složka `zalohy`).
+- Chyby při ukládání nastavení a hesla do Klíčenky se zobrazí.
+- **Oprava:** „Upravit v editoru“ měnilo práva souboru na serveru na 0600. Soubor si teď práva ponechá. Když ho mezitím změnil někdo jiný, SSHTool se před přepsáním zeptá.
+
+**Bezpečnost**
+- Uložené heslo se nevydá jump hostu nastavenému jen v `~/.ssh/config`.
+- Odkazy z terminálu (⌘ + klik): jen http/https a u nového serveru s dotazem na skutečnou adresu.
+- Broadcast jde jen do relací potvrzených při zapnutí, nově otevřené záložky se samy nepřidají.
+- RDP: doména z certifikátu se nenabízí, když se certifikát od minula změnil. Přibalený RDP klient má hardened runtime. Uložený certifikát se odebírá podle nastavení serveru, ne podle logu.
+- Při zobrazeném hesle je klávesnice chráněná (Secure Event Input).
+
+**Opravy**
+- „Znovu připojit“ (⌘R) použije aktuálně uložené nastavení serveru a zachová název záložky.
+- Plný disk při logování už neshodí aplikaci, jen zastaví log a oznámí to.
+- Import `.rdp` v kódování UTF-8. Server uložený z lokálního terminálu dostane port z `~/.ssh/config`.
+- ⌘Q se zeptá, když běží relace.

@@ -1,7 +1,29 @@
 import SwiftUI
+import AppKit
 
 // Pozor: bez @main – vstupní bod je main.swift (kvůli askpass režimu).
+/// Dotaz před ukončením, když běží relace (⌘Q omylem místo ⌘W).
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Aktualizace: ukončení relací už uživatel potvrdil.
+    @MainActor static var skipConfirm = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let quit: Bool = MainActor.assumeIsolated {
+            guard !Self.skipConfirm, let m = TabManager.shared else { return true }
+            let live = m.allTabs.filter { $0.running && $0.kind != .ftp }
+            guard !live.isEmpty else { return true }
+            let a = NSAlert()
+            a.messageText = live.count == 1 ? "Ukončit SSHTool a běžící relaci?" : "Ukončit SSHTool a \(live.count) běžících relací?"
+            a.informativeText = live.prefix(10).map { "• " + m.displayTitle($0) }.joined(separator: "\n") + (live.count > 10 ? "\n…" : "")
+            a.addButton(withTitle: "Ukončit"); a.addButton(withTitle: "Zrušit")
+            return a.runModal() == .alertFirstButtonReturn
+        }
+        return quit ? .terminateNow : .terminateCancel
+    }
+}
+
 struct SSHToolApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var store = AppStore()
     @StateObject private var tabs = TabManager()
     @StateObject private var serial = SerialMonitor()

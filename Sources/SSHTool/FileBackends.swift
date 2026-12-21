@@ -55,7 +55,7 @@ enum FileBackend {
         if stdin != nil { p.standardInput = inp } else { p.standardInput = FileHandle.nullDevice }
         do { try p.run() } catch { return (255, "", "Nelze spustit \(exe)") }
         pid?.value = p.processIdentifier
-        if let stdin { inp.fileHandleForWriting.write(Data(stdin.utf8)); try? inp.fileHandleForWriting.close() }
+        if let stdin { try? inp.fileHandleForWriting.write(contentsOf: Data(stdin.utf8)); try? inp.fileHandleForWriting.close() }
         let errBox = Box<Data>(Data())
         let g = DispatchGroup(); g.enter()
         DispatchQueue.global().async { errBox.value = err.fileHandleForReading.readDataToEndOfFile(); g.leave() }
@@ -72,8 +72,8 @@ enum FileBackend {
         func ssh(_ remoteCmd: String) -> (Int32, String, String) {
             proc(SSHBinary.path, ["-S", cp, "-o", "ControlMaster=no", "-o", "BatchMode=yes", "-T", "--", dest, remoteCmd], pid: nil)
         }
-        func scpRun(_ recursive: Bool, _ src: String, _ dst: String) -> (Int32, String, String) {
-            proc("/usr/bin/scp", ["-O", "-p"] + (recursive ? ["-r"] : []) + ["-S", SSHBinary.path, "-o", "ControlPath=\(cp)",
+        func scpRun(_ flags: Set<String>, _ src: String, _ dst: String) -> (Int32, String, String) {
+            proc("/usr/bin/scp", ["-O"] + (flags.contains("-p") ? ["-p"] : []) + (flags.contains("-r") ? ["-r"] : []) + ["-S", SSHBinary.path, "-o", "ControlPath=\(cp)",
                  "-o", "ControlMaster=no", "-o", "BatchMode=yes", "--", src, dst], pid: pid)
         }
         func local(_ p: String) -> String { p.hasPrefix("/") ? p : SFTPBrowser.join(lcd, p) }
@@ -94,11 +94,11 @@ enum FileBackend {
                 guard let src = a.first else { continue }
                 let remote = join(cwd, src)
                 let target = a.count > 1 ? local(a[1]) : lcd
-                r = scpRun(flags.contains("-r"), dest + ":" + shq(remote), target)
+                r = scpRun(flags, dest + ":" + shq(remote), target)
             case "put":
                 guard let src = a.first else { continue }
                 let target = a.count > 1 ? join(cwd, a[1]) : (cwd.isEmpty ? "." : cwd)
-                r = scpRun(flags.contains("-r"), local(src), dest + ":" + shq(target))
+                r = scpRun(flags, local(src), dest + ":" + shq(target))
             case "mkdir": r = ssh("mkdir -- " + shq(join(cwd, a.first ?? "")))
             case "rename" where a.count == 2: r = ssh("mv -- " + shq(join(cwd, a[0])) + " " + shq(join(cwd, a[1])))
             case "rm": r = ssh("rm -- " + shq(join(cwd, a.first ?? "")))

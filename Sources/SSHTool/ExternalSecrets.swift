@@ -120,7 +120,7 @@ enum ExternalSecrets {
         p.standardOutput = out; p.standardError = err
         p.standardInput = stdin == nil ? FileHandle.nullDevice : inp
         do { try p.run() } catch { return .failure(Failure(message: "Nelze spustit \(exe).")) }
-        if let stdin { inp.fileHandleForWriting.write(Data(stdin.utf8)); try? inp.fileHandleForWriting.close() }
+        if let stdin { try? inp.fileHandleForWriting.write(contentsOf: Data(stdin.utf8)); try? inp.fileHandleForWriting.close() }
         let o = out.fileHandleForReading.readDataToEndOfFile(), e = err.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         let value = String(decoding: o, as: UTF8.self).trimmingCharacters(in: .newlines)

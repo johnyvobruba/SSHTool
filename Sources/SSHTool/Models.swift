@@ -265,8 +265,8 @@ final class AppStore: ObservableObject {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
-        sessions = load("sessions.json") ?? []
-        trash = load("trash.json") ?? []
+        sessions = loadList("sessions.json", backups: true)
+        trash = loadList("trash.json")
         if let r: [HighlightRule] = load("rules.json") {
             rules = r
         } else {
@@ -282,8 +282,13 @@ final class AppStore: ObservableObject {
         DispatchQueue.global(qos: .utility).async { SFTPBrowser.cleanupEditCopies() }  // staré pracovní kopie úprav
         save(trash, to: "trash.json")                                                 // didSet se v init nevolá
         GroupPalette.overrides = settings.groupColors
-        snippets = load("snippets.json") ?? Snippet.defaults
+        snippets = FileManager.default.fileExists(atPath: directory.appendingPathComponent("snippets.json").path)
+            ? loadList("snippets.json") : Snippet.defaults
         AppStore.shared = self
+        if !loadProblems.isEmpty {
+            let text = loadProblems.joined(separator: "\n\n")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { AppStore.info("Část uložených dat nešla přečíst", text) }
+        }
         applyHighlight()                         // didSet se v init nevolá
         applyTheme()
         // „Podle macOS“: reagovat na přepnutí tmavého/světlého režimu systému
@@ -309,11 +314,15 @@ final class AppStore: ObservableObject {
                 s.hasStoredPassword = true
             } catch {
                 NSLog("Keychain error: \(error)")
+                let text = "\(error)\n\nServer se uloží bez hesla – při připojení ho zadáš ručně."
+                DispatchQueue.main.async { AppStore.info("Heslo nejde uložit do Klíčenky", text) }
             }
         } else if s.hasStoredPassword, old?.requireUserAuth != s.requireUserAuth {
             do { try KeychainStore.setRequireAuth(s.requireUserAuth, for: s.id.uuidString) }
             catch {
                 NSLog("Keychain error: \(error)")
+                let text = "\(error)"
+                DispatchQueue.main.async { AppStore.info("Ochranu hesla nejde změnit", text) }
                 s.requireUserAuth = old?.requireUserAuth ?? s.requireUserAuth
             }
         }
@@ -742,16 +751,113 @@ final class AppStore: ObservableObject {
     }
 
     private func load<T: Decodable>(_ name: String) -> T? {
-        guard let data = try? Data(contentsOf: directory.appendingPathComponent(name)) else { return nil }
-        return try? JSONDecoder().decode(T.self, from: data)
+        guard let data = readFile(name) else { return nil }
+        if let v = try? JSONDecoder().decode(T.self, from: data) { return v }
+        setAside(name, "Použije se výchozí nastavení.")
+        return nil
+    }
+
+    // MARK: Ochrana dat – nečitelný soubor se nikdy nepřepíše
+
+    /// Hlášky pro uživatele po spuštění.
+    private var loadProblems: [String] = []
+    /// Soubory, do kterých se nesmí zapisovat (původní nešel přečíst ani odložit stranou).
+    private var writeBlocked = Set<String>()
+    private var saveErrorShown = false
+
+    /// Prvek pole, který se smí nepovést – jeden vadný záznam nesmí znamenat ztrátu celého seznamu.
+    private struct Lossy<T: Decodable>: Decodable {
+        let value: T?
+        init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+    }
+
+    /// nil = soubor neexistuje (první spuštění), nebo nejde číst (pak je zápis zablokovaný).
+    private func readFile(_ name: String) -> Data? {
+        let url = directory.appendingPathComponent(name)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        do { return try Data(contentsOf: url) } catch {
+            writeBlocked.insert(name)
+            loadProblems.append("\(name): soubor nejde číst (\(error.localizedDescription)). Změny se do něj neuloží, dokud problém trvá.")
+            return nil
+        }
+    }
+
+    /// Kopie nečitelného souboru vedle originálu; když nejde vytvořit, zápis se zablokuje.
+    private func setAside(_ name: String, _ what: String) {
+        let df = DateFormatter(); df.locale = Locale(identifier: "en_US_POSIX"); df.dateFormat = "yyyyMMdd-HHmmss"
+        let copy = (name as NSString).deletingPathExtension + ".poskozeny-" + df.string(from: Date()) + ".json"
+        do {
+            try FileManager.default.copyItem(at: directory.appendingPathComponent(name), to: directory.appendingPathComponent(copy))
+            loadProblems.append("\(name): \(what)\nPůvodní soubor je uložený jako \(directory.appendingPathComponent(copy).path)")
+        } catch {
+            writeBlocked.insert(name)
+            loadProblems.append("\(name): \(what)\nPůvodní soubor nešlo zkopírovat, proto se do něj nebude zapisovat (\(error.localizedDescription)).")
+        }
+    }
+
+    private func decodeList<T: Decodable>(_ data: Data) -> (items: [T], bad: Int)? {
+        guard let l = try? JSONDecoder().decode([Lossy<T>].self, from: data) else { return nil }
+        let ok = l.compactMap(\.value)
+        return (ok, l.count - ok.count)
+    }
+
+    /// Načte seznam po jednotlivých položkách. backups = denní zálohy (5 posledních) a obnova z nich.
+    private func loadList<T: Decodable>(_ name: String, backups: Bool = false) -> [T] {
+        guard let data = readFile(name) else { return [] }
+        if let r: (items: [T], bad: Int) = decodeList(data) {
+            if r.bad > 0 { setAside(name, "\(r.bad) záznamů nešlo přečíst a chybí v seznamu, ostatní (\(r.items.count)) jsou načtené.") }
+            else if backups, !r.items.isEmpty { backup(name) }
+            return r.items
+        }
+        if backups {
+            for u in backupFiles(name).reversed() {
+                if let d = try? Data(contentsOf: u), let r: (items: [T], bad: Int) = decodeList(d), !r.items.isEmpty {
+                    setAside(name, "Soubor je poškozený. Obnoveno ze zálohy \(u.lastPathComponent) (\(r.items.count) záznamů).")
+                    return r.items
+                }
+            }
+        }
+        setAside(name, "Soubor je poškozený, seznam je prázdný.")
+        return []
+    }
+
+    private var backupDir: URL { directory.appendingPathComponent("zalohy", isDirectory: true) }
+
+    /// Zálohy souboru od nejstarší: sessions-RRRRMMDD.json
+    private func backupFiles(_ name: String) -> [URL] {
+        let base = (name as NSString).deletingPathExtension + "-"
+        let l = (try? FileManager.default.contentsOfDirectory(at: backupDir, includingPropertiesForKeys: nil)) ?? []
+        return l.filter { $0.lastPathComponent.range(of: "^" + base + #"\d{8}\.json$"#, options: .regularExpression) != nil }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    /// Jednou denně při spuštění, jen z úplně čitelného souboru; ponechá se 5 posledních.
+    private func backup(_ name: String) {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: backupDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let df = DateFormatter(); df.locale = Locale(identifier: "en_US_POSIX"); df.dateFormat = "yyyyMMdd"
+        let to = backupDir.appendingPathComponent((name as NSString).deletingPathExtension + "-" + df.string(from: Date()) + ".json")
+        guard !fm.fileExists(atPath: to.path) else { return }
+        guard (try? fm.copyItem(at: directory.appendingPathComponent(name), to: to)) != nil else { return }
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: to.path)
+        for u in backupFiles(name).dropLast(5) { try? fm.removeItem(at: u) }
     }
 
     private func save<T: Encodable>(_ value: T, to name: String) {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         let url = directory.appendingPathComponent(name)
-        try? enc.encode(value).write(to: url, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)   // inventář serverů
+        guard !writeBlocked.contains(name) else { return }
+        do {
+            try enc.encode(value).write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)   // inventář serverů
+        } catch {
+            NSLog("SSHTool: \(name) nejde uložit: \(error)")
+            guard !saveErrorShown else { return }                  // jednou za běh, ne při každé změně
+            saveErrorShown = true
+            let text = "\(name): \(error.localizedDescription)\n\nZměny platí jen do ukončení aplikace. Zkontroluj volné místo a práva složky \(directory.path)."
+            DispatchQueue.main.async { AppStore.info("Změny nejdou uložit", text) }
+        }
     }
 }
 
@@ -766,7 +872,7 @@ extension SSHSession {
         user = try c.decodeIfPresent(String.self, forKey: .user) ?? ""
         group = try c.decodeIfPresent(String.self, forKey: .group) ?? "Default"
         colorHex = try c.decodeIfPresent(String.self, forKey: .colorHex) ?? "#8E8E93"
-        auth = try c.decodeIfPresent(AuthMethod.self, forKey: .auth) ?? .agent
+        auth = (try? c.decodeIfPresent(AuthMethod.self, forKey: .auth)) ?? .agent      // neznámá hodnota (novější verze) → agent
         identityFile = try c.decodeIfPresent(String.self, forKey: .identityFile) ?? ""
         jumpHost = try c.decodeIfPresent(String.self, forKey: .jumpHost) ?? ""
         extraArgs = try c.decodeIfPresent(String.self, forKey: .extraArgs) ?? ""

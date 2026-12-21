@@ -198,12 +198,27 @@ final class SessionLogger: @unchecked Sendable {
         return f.string(from: Date())
     }
 
+    /// Zápis, který při chybě (plný disk, odpojený svazek) neshodí aplikaci: logování se ukončí a relace běží dál.
+    /// Volat se zamčeným `lock`.
+    @discardableResult
+    private func put(_ d: Data) -> Bool {
+        do { try handle.write(contentsOf: d); return true } catch {
+            closed = true
+            try? handle.close()
+            let name = url.lastPathComponent, why = error.localizedDescription
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { AppStore.info("Logování se zastavilo", "Do souboru \(name) nejde zapisovat: \(why)\n\nRelace běží dál, ale její výstup se už neukládá.") }
+            }
+            return false
+        }
+    }
+
     func write(_ bytes: ArraySlice<UInt8>) {
         lock.lock(); defer { lock.unlock() }
         guard !closed else { return }
         let out = plain ? strip(bytes) : Array(bytes)
         if !out.isEmpty {
-            handle.write(Data(out))
+            guard put(Data(out)) else { return }
             written += out.count
             if maxBytes > 0, written >= maxBytes { rotate() }
         }
@@ -215,24 +230,24 @@ final class SessionLogger: @unchecked Sendable {
         let next = baseURL.deletingPathExtension().path + "_part\(part).log"
         guard FileManager.default.createFile(atPath: next, contents: nil, attributes: [.posixPermissions: 0o600]),
               let h = try? FileHandle(forWritingTo: URL(fileURLWithPath: next)) else { return }
-        handle.write(Data("\n=== pokračuje v \((next as NSString).lastPathComponent) ===\n".utf8))
+        guard put(Data("\n=== pokračuje v \((next as NSString).lastPathComponent) ===\n".utf8)) else { try? h.close(); return }
         try? handle.close()
         handle = h
         url = URL(fileURLWithPath: next)
         written = 0
-        handle.write(Data("=== pokračování logu (část \(part)) \(Self.stamp()) ===\n".utf8))
+        put(Data("=== pokračování logu (část \(part)) \(Self.stamp()) ===\n".utf8))
     }
 
     func writeLine(_ s: String) {
         lock.lock(); defer { lock.unlock() }
         guard !closed else { return }
-        handle.write(Data((s + "\n").utf8))
+        put(Data((s + "\n").utf8))
     }
 
     func close() {
         lock.lock(); defer { lock.unlock() }
         guard !closed else { return }
-        handle.write(Data("\n=== konec logu \(Self.stamp()) ===\n".utf8))
+        guard put(Data("\n=== konec logu \(Self.stamp()) ===\n".utf8)) else { return }
         try? handle.close()
         closed = true
     }

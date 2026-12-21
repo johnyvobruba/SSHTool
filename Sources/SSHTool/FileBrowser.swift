@@ -153,7 +153,7 @@ final class SFTPBrowser: ObservableObject {
         guard FileManager.default.fileExists(atPath: cp) else { return false }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: SSHBinary.path)
-        p.arguments = ["-S", cp, "-O", "check", dest]
+        p.arguments = ["-S", cp, "-O", "check", "--", dest]
         p.standardInput = FileHandle.nullDevice
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
@@ -186,7 +186,7 @@ final class SFTPBrowser: ObservableObject {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/sftp")
             p.arguments = ["-b", "-", "-S", SSHBinary.path, "-o", "ControlPath=\(cp)", "-o", "ControlMaster=no",
-                           "-o", "BatchMode=yes", dest]
+                           "-o", "BatchMode=yes", "--", dest]
             var env = ProcessInfo.sanitizedEnvironment
             env.removeValue(forKey: "SSH_ASKPASS")
             p.environment = env
@@ -196,7 +196,7 @@ final class SFTPBrowser: ObservableObject {
             p.standardError = errPipe
             do { try p.run() } catch { return (false, "", "Nelze spustit /usr/bin/sftp") }
             pid?.value = p.processIdentifier
-            inPipe.fileHandleForWriting.write(Data((commands.joined(separator: "\n") + "\n").utf8))
+            try? inPipe.fileHandleForWriting.write(contentsOf: Data((commands.joined(separator: "\n") + "\n").utf8))
             try? inPipe.fileHandleForWriting.close()
             // stdout a stderr číst souběžně (velký výpis nesmí zablokovat rouru)
             let errBox = Box<Data>(Data())
@@ -511,6 +511,8 @@ final class SFTPBrowser: ObservableObject {
         var lastMod: Date
         var status: String
         var confirmed: Bool
+        /// Řádek výpisu souboru na serveru (velikost, čas, práva) – pozná změnu provedenou někým jiným.
+        var remoteStamp: String?
     }
     @Published private(set) var edits: [EditSession] = []
     private var watching = false
@@ -551,11 +553,29 @@ final class SFTPBrowser: ObservableObject {
             guard r.ok else { error = Self.cleanErr(r.err); try? fm.removeItem(at: dir); return }
             try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: local.path)
             Quarantine.mark(local)
+            let stamp = await remoteStamp(remote)
             let mod = (try? fm.attributesOfItem(atPath: local.path))?[.modificationDate] as? Date ?? Date()
-            edits.append(EditSession(remotePath: remote, local: local, lastMod: mod, status: "Otevřeno – uložení v editoru = nahrání na server", confirmed: !production))
+            edits.append(EditSession(remotePath: remote, local: local, lastMod: mod, status: "Otevřeno – uložení v editoru = nahrání na server", confirmed: !production, remoteStamp: stamp))
             SafeOpen.openForEditing(local)        // bez přiřazené aplikace (např. .conf) → TextEdit
             watchEdits()
         }
+    }
+
+    /// Výpis jednoho souboru ze serveru; nil = nejde zjistit (SCP, FTP) – pak se změna nehlídá.
+    private func remoteStamp(_ remote: String) async -> String? {
+        guard case .sftp = backend else { return nil }
+        let r = await run(["ls -la " + Self.q(remote)])
+        let l = r.out.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.hasPrefix("sftp>") }
+        return r.ok && l.count == 1 ? l[0] : nil
+    }
+
+    private func confirmOverwriteChanged(_ remote: String) -> Bool {
+        let a = NSAlert()
+        a.alertStyle = .warning
+        a.messageText = "Soubor „\((remote as NSString).lastPathComponent)“ se na serveru mezitím změnil"
+        a.informativeText = "Od otevření ho upravil někdo jiný (nebo jiný program). Nahráním se jeho změny přepíšou.\n\n\(remote) · \(sessionName)"
+        a.addButton(withTitle: "Nenahrávat"); a.addButton(withTitle: "Přepsat")
+        return a.runModal() == .alertSecondButtonReturn
     }
 
     func stopEditing(_ id: UUID) {
@@ -585,9 +605,17 @@ final class SFTPBrowser: ObservableObject {
                         edits[i].confirmed = true
                     }
                     edits[i].status = "Nahrávám…"
-                    let r = await run(["put -p " + Self.q(e.local.path) + " " + Self.q(e.remotePath)])
+                    if let old = e.remoteStamp, let now = await remoteStamp(e.remotePath), now != old, !confirmOverwriteChanged(e.remotePath) {
+                        if let j = edits.firstIndex(where: { $0.id == e.id }) { edits[j].status = "Nenahráno – soubor na serveru se mezitím změnil" }
+                        continue
+                    }
+                    // bez -p: soubor na serveru si ponechá svoje práva (pracovní kopie má 0600 a -p by je přeneslo)
+                    let r = await run(["put " + Self.q(e.local.path) + " " + Self.q(e.remotePath)])
+                    var stamp = e.remoteStamp
+                    if r.ok { stamp = await remoteStamp(e.remotePath) }
                     let t = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
                     if let j = edits.firstIndex(where: { $0.id == e.id }) {
+                        edits[j].remoteStamp = stamp
                         edits[j].status = r.ok ? "✓ Uloženo na server \(t)" : "✗ " + Self.cleanErr(r.err)
                     }
                     if r.ok, (e.remotePath as NSString).deletingLastPathComponent == path { await list(path) }

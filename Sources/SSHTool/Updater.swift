@@ -209,6 +209,7 @@ final class Updater: ObservableObject {
         p.arguments = ["-c", "while kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do sleep 0.3; done; open \"$0\"", current.path]
         do { try p.run() } catch { info("Nová verze je nainstalovaná", "Spusť SSHTool znovu ručně."); }
         status = "Instaluji \(v)…"
+        AppDelegate.skipConfirm = true
         NSApp.terminate(nil)
     }
 

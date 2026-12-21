@@ -102,7 +102,7 @@ final class MultiSendModel: ObservableObject {
         text += lines.map { "> " + $0 }.joined(separator: "\n") + "\n\n"
         if let h = try? FileHandle(forWritingTo: url) {
             _ = try? h.seekToEnd()
-            h.write(Data(text.utf8))
+            try? h.write(contentsOf: Data(text.utf8))
             try? h.close()
         }
     }

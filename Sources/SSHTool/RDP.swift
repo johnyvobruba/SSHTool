@@ -533,7 +533,7 @@ final class RDPLauncher: ObservableObject {
         if let password {
             // jeden argument na řádek; heslo jen tady (stdin), ne v argv
             let pw = password.filter { !$0.isNewline }
-            inPipe.fileHandleForWriting.write(Data((args + ["/p:\(pw)"]).joined(separator: "\n").utf8 + Data("\n".utf8)))
+            try? inPipe.fileHandleForWriting.write(contentsOf: Data((args + ["/p:\(pw)"]).joined(separator: "\n").utf8 + Data("\n".utf8)))
         }
         try? inPipe.fileHandleForWriting.close()
         curtains[s.id]?.attach(pid: p.processIdentifier, loggedOn: loggedOn)
@@ -723,7 +723,7 @@ final class RDPLogSink: @unchecked Sendable {
         }
         let chunk = String(pending[...nl])
         pending = String(pending[pending.index(after: nl)...])
-        h?.write(Data(mask(chunk).utf8))
+        try? h?.write(contentsOf: Data(mask(chunk).utf8))
     }
 
     private func mask(_ t: String) -> String {
@@ -732,7 +732,7 @@ final class RDPLogSink: @unchecked Sendable {
     }
 
     private func flushLocked() {
-        if !pending.isEmpty { h?.write(Data(mask(pending).utf8)); pending = "" }
+        if !pending.isEmpty { try? h?.write(contentsOf: Data(mask(pending).utf8)); pending = "" }
     }
 
     func close(_ footer: String) {
